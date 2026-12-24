@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>TPRGBW lamp panel</title>
+  <link rel="icon" href="art/logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="stage">
+
+    <section id="start" class="screen">
+      <header>
+        <img src="art/logo.svg" alt="40C3" class="logo">
+        <div><h1>Pick a mode</h1><p id="hold-hint" hidden>Hold a mode to adjust it</p></div>
+        <p id="note" class="note" role="status" hidden>
+          <img src="art/barbara-dark.svg" alt=""><span><b></b><small></small></span>
+        </p>
+        <p id="lamps"></p>
+        <button id="admin-button">Admin</button>
+      </header>
+      <div id="modes"></div>
+      <div id="gag" role="dialog" lang="de" hidden></div>
+      <div id="sheet" role="dialog" aria-labelledby="sheet-title" hidden>
+        <h2 id="sheet-title"></h2>
+        <div class="controls"></div>
+        <div class="row"><button class="reset">Reset</button><button class="main">Done</button></div>
+      </div>
+      <div id="relax" role="status" hidden>
+        <h2>...relax...</h2>
+        <div class="cat"><svg viewBox="0 0 43 18" shape-rendering="crispEdges" aria-hidden="true"></svg>
+          <b class="purr" aria-hidden="true"><i>p</i><i>r</i><i>r</i><i>r</i></b></div>
+        <p><b class="in">Breathe in</b><b class="out">Breathe out</b></p>
+        <small>The modes won't run away.</small>
+      </div>
+    </section>
+
+    <section id="captcha" class="screen" hidden>
+      <div id="puzzle"></div>
+      <aside>
+        <h2>Are you a model citizen?</h2>
+        <p>Select all</p>
+        <h3 id="target"></h3>
+        <p id="puzzle-note"></p>
+        <p id="hint" class="note" hidden></p>
+        <button id="verify" class="main">Verify</button>
+        <div class="row"><button id="new-puzzle">New puzzle</button><button id="captcha-back">Back</button></div>
+      </aside>
+      <p id="verdict" role="status" hidden></p>
+    </section>
+
+    <section id="admin" class="screen" hidden>
+      <nav>
+        <button data-tab="status">Status</button>
+        <button data-tab="mesh">Mesh</button>
+        <button data-tab="radio">Radio</button>
+        <button data-tab="cable">Cable</button>
+        <button data-tab="modes">Modes</button>
+        <button data-tab="manual">Manual</button>
+        <button id="lock">Lock</button>
+      </nav>
+
+      <div id="tab-status" class="tab">
+        <section class="box"><h2 id="connected-title">Lamps connected</h2><div><p id="connected"></p><p id="over"></p></div></section>
+        <section class="box"><h2>Home Assistant <small id="hostname"></small></h2><div><p id="address"></p></div></section>
+        <ul id="lamp-list" class="list"></ul>
+      </div>
+
+      <div id="tab-lamp" class="tab" hidden>
+        <header>
+          <div><h2 id="lamp-name"></h2><p id="lamp-state"></p></div>
+          <button data-hours="1">1 h</button>
+          <button data-hours="24">24 h</button>
+          <button data-hours="168">7 days</button>
+          <button id="lamp-back">Back</button>
+        </header>
+        <section>
+          <ul id="lamp-facts"></ul>
+          <h2>Log</h2>
+          <ol id="lamp-log"></ol>
+        </section>
+        <svg id="lamp-graphs" viewBox="0 0 520 306" role="group" aria-label="Link quality, temperature, supply and connection over time"></svg>
+      </div>
+
+      <div id="tab-mesh" class="tab" hidden>
+        <svg id="mesh" viewBox="0 0 570 382"><g></g><g></g></svg>
+        <aside>
+          <h2 id="mesh-title"></h2>
+          <p id="mesh-text"></p>
+          <p id="mesh-key" hidden><i class="radio"></i>Zigbee<br><i class="wire"></i>Cable</p>
+          <button id="scan">Scan</button>
+        </aside>
+      </div>
+
+      <div id="tab-radio" class="tab" hidden>
+        <section>
+          <h2 id="radio-title"></h2>
+          <p id="radio-text"></p>
+          <svg id="noise" viewBox="0 0 414 224" role="group" aria-label="Noise on the Zigbee channels 11 to 26"></svg>
+          <div class="row">
+            <p id="noise-key"><span><i class="now"></i>noise now</span><span id="average-key"><i class="average"></i>24 h average</span><span id="lamps-key"><i class="lamps"></i>lamp messages</span></p>
+            <button id="open-history">History</button>
+            <button id="scan-noise">Scan</button>
+          </div>
+        </section>
+        <section>
+          <h2>Lamps over Zigbee <small id="radio-since"></small></h2>
+          <p class="heads"><span class="name">Name</span><span>Signal</span><span>Drop-outs</span><span>Failed updates</span></p>
+          <ul id="radio-lamps" class="list"></ul>
+        </section>
+      </div>
+
+      <div id="tab-history" class="tab" hidden>
+        <header>
+          <div><h2>Noise over time</h2><p id="history-text"></p></div>
+          <button data-days="1">24 h</button>
+          <button data-days="7">7 days</button>
+          <button id="history-back">Back</button>
+        </header>
+        <canvas id="history" width="776" height="294"></canvas>
+      </div>
+
+      <div id="tab-cable" class="tab" hidden>
+        <section>
+          <h2 id="ways-title">Control the lamps over</h2>
+          <div id="ways" class="row" role="group" aria-labelledby="ways-title">
+            <button data-way="auto">Auto</button>
+            <button data-way="zigbee">Zigbee</button>
+            <button data-way="cable">Cable</button>
+          </div>
+          <p id="way-text"></p>
+          <p>Auto takes the way that reaches more lamps. Home Assistant itself always uses Zigbee.</p>
+        </section>
+        <section>
+          <h2 id="cable-title"></h2>
+          <p id="cable-text"></p>
+          <ul id="cable-lamps" class="list"></ul>
+          <ol id="cable-steps">
+            <li>Plug a USB to RS485 adapter into the Raspberry Pi.</li>
+            <li>Connect its A, B and GND with every lamp, from one lamp to the next. Leave out the 12 V pin.</li>
+            <li>Give every lamp its own address from 1 to 61 over USB. That needs lamp firmware 0.1.0.</li>
+          </ol>
+        </section>
+      </div>
+
+      <div id="tab-modes" class="tab" hidden>
+        <section id="mode-side">
+          <div id="mode-list"></div>
+          <div class="switch row" role="group" aria-labelledby="holding-text">
+            <span id="holding-text">Visitors can hold a mode to adjust it</span>
+            <button id="holding-on">On</button>
+            <button id="holding-off">Off</button>
+          </div>
+          <div class="switch row" role="group" aria-labelledby="calming-text">
+            <span id="calming-text">A cat calms down visitors who tap too fast</span>
+            <button id="calming-on">On</button>
+            <button id="calming-off">Off</button>
+          </div>
+        </section>
+        <aside>
+          <h2 id="mode-title"></h2>
+          <p id="mode-text">Fades everything off, then leaves the lamps to Home Assistant.</p>
+          <div class="controls"></div>
+          <div class="row">
+            <button id="start-mode" class="main">Start</button>
+            <button id="reset-mode">Reset</button>
+          </div>
+        </aside>
+      </div>
+
+      <div id="tab-manual" class="tab" hidden>
+        <div id="targets"></div>
+        <aside>
+          <div class="row">
+            <button id="switch-on">On</button>
+            <button id="switch-off">Off</button>
+          </div>
+          <label class="slider"><span>Colour</span>
+            <input type="range" id="manual-hue" class="hue" min="0" max="359"></label>
+          <label class="slider"><span>Colour brightness <b></b></span>
+            <input type="range" id="manual-level" min="0" max="100"></label>
+          <label class="slider"><span>White brightness <b></b></span>
+            <input type="range" id="manual-white" min="0" max="100"></label>
+        </aside>
+      </div>
+    </section>
+
+  </main>
+
+  <template id="controls">
+    <label class="slider"><span>Brightness <b></b></span>
+      <input type="range" class="brightness" min="10" max="100"></label>
+    <label class="slider"><span><span class="extra-name"></span><b></b></span>
+      <input type="range" class="extra" min="0" max="100"></label>
+    <label class="slider"><span>Colour</span>
+      <input type="range" class="hue" min="0" max="359"></label>
+    <div class="speed" role="group" aria-label="Speed">
+      <span>A new colour every</span>
+      <button data-step="1">1 s</button>
+      <button data-step="2">2 s</button>
+      <button data-step="3">3 s</button>
+      <button data-step="5">5 s</button>
+      <button data-step="10">10 s</button>
+    </div>
+    <p class="power">Each lamp has a power limit. Past that, both lights get dimmer, so more RGB can mean less light.</p>
+  </template>
+</body>
+</html>

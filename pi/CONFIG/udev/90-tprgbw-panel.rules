@@ -1,0 +1,2 @@
+# Switches off every USB keyboard, mouse and other input device, so nobody can type their way out of the panel.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", ATTR{authorized}="0"

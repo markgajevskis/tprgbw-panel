@@ -1,0 +1,102 @@
+name: Test and publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency: # one after the other, so that two runs can't mix their images
+  group: ${{ github.ref }}
+
+env:
+  ARCHITECTURES: '["aarch64", "amd64"]'
+  IMAGE: tprgbw-panel
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Check the app's configuration
+        uses: frenck/action-addon-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21.3
+        with:
+          path: ./tprgbw_panel
+      - name: Run the tests
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -n 4
+        env:
+          CHROMIUM: google-chrome
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version: "\(.*\)"$/\1/p' tprgbw_panel/config.yaml)
+          echo "version=${version:?}" >> "$GITHUB_OUTPUT"
+      - name: Choose a machine for each architecture
+        id: matrix
+        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          image-name: ${{ env.IMAGE }}
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # signs the image
+      packages: write
+    strategy:
+      matrix: ${{ fromJSON(needs.test.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: home-assistant/builder/actions/build-image@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+        with:
+          arch: ${{ matrix.arch }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          context: ./tprgbw_panel
+          image: ${{ matrix.image }}
+          image-tags: |
+            ${{ needs.test.outputs.version }}
+            latest
+          labels: |
+            io.hass.type=app
+            io.hass.name=TPRGBW Panel
+          push: ${{ github.event_name == 'push' }}
+          skip-existing: ${{ needs.test.outputs.version }}
+          version: ${{ needs.test.outputs.version }}
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write # signs the image
+      packages: write
+    steps:
+      - uses: home-assistant/builder/actions/publish-multi-arch-manifest@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image-name: ${{ env.IMAGE }}
+          image-tags: |
+            ${{ needs.test.outputs.version }}
+            latest
+          skip-existing: ${{ needs.test.outputs.version }}

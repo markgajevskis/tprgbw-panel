@@ -1,0 +1,16 @@
+configuration:
+  checkout_popup:
+    name: Checkout popup
+    description: How often a self-checkout asks whether you have controlled all lamps.
+  lan_access:
+    name: Open to the network
+    description: Everyone on your network can use the panel on port 8099, without a login. For example on a tablet.
+  restart_kiosk:
+    name: Restart the kiosk
+    description: Restarts the kiosk app when the panel has been missing from the touchscreen for a minute. Switch this off if you don't use the kiosk, or before you stop it on purpose.
+  kiosk_app:
+    name: Kiosk app
+    description: The ID of the kiosk app. The default is right for HAOS Kiosk Display.
+  rs485_adapter:
+    name: RS485 adapter
+    description: Leave this empty and the panel finds the adapter. To pick a certain one, enter its name from /dev/serial/by-id. A path like /dev/ttyUSB0 only works together with ZHA, because after a restart that number can belong to the Zigbee stick.
