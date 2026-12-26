@@ -1,9 +1,11 @@
 """Finding lamps on the RS485 cable, keeping an eye on them, and showing colours on them."""
 
 import asyncio
+import re
 import time
 from collections import Counter
 from contextlib import asynccontextmanager, suppress
+from itertools import cycle
 
 import pytest
 
@@ -45,6 +47,10 @@ def online(wired):
     return [address for address, lamp in wired.lamps(time.monotonic()).items() if lamp.online]
 
 
+def lost(wired):
+    return {lamp["address"]: lamp["lost"] for lamp in wired.about()["lamps"]}
+
+
 def show(wired, channel, value, fade=0.0, address=None, final=False):
     wired.show(Command(channel, address and f"cable-{address}", value, fade, final), time.monotonic())
 
@@ -61,8 +67,8 @@ async def test_lamps_are_found_by_their_addresses(tmp_path):
         await soon(lambda: wired.lamps(time.monotonic())[2].temperature == 31.5)
         about = wired.about()
         assert about["adapter"] == "1a86 USB Serial"
-        assert about["lamps"][0] == {"address": 2, "online": True, "temperature": 31.5, "volts": 11.9, "lowest": 11.9,
-                                     "firmware": 11}
+        assert about["lamps"][0] | {"lost": 0} == {"address": 2, "online": True, "temperature": 31.5, "volts": 11.9, "lowest": 11.9,
+                                                   "lost": 0, "firmware": 11}
 
 
 @run_async
@@ -194,10 +200,10 @@ async def test_two_lamps_with_the_same_address_are_noticed(tmp_path):
     async with on_the_cable(tmp_path, lamps=2) as (fake, wired):
         fake.lamps += [WiredLamp(4), WiredLamp(4)]
         fake.lamps[-1].started -= 99
-        await soon(lambda: wired.about()["crowded"] == [4])
+        await soon(lambda: wired.about()["unclear"] == [4])
         del fake.lamps[-1]
         await soon(lambda: online(wired) == [1, 2, 4])
-        await soon(lambda: wired.about()["crowded"] == [])
+        await soon(lambda: wired.about()["unclear"] == [])
 
 
 @run_async
@@ -205,13 +211,13 @@ async def test_two_lamps_that_agree_on_some_values_are_noticed_too(tmp_path):
     async with on_the_cable(tmp_path, lamps=2) as (fake, wired):
         fake.lamps.append(WiredLamp(2))
         fake.lamps[-1].temperature = 20  # but both show the same colour
-        await soon(lambda: wired.about()["crowded"] == [2])
+        await soon(lambda: wired.about()["unclear"] == [2])
 
 
 @run_async
 async def test_an_unreadable_answer_now_and_then_is_no_second_lamp(tmp_path):
     async with on_the_cable(tmp_path, lamps=2) as (fake, wired):
-        crowded = set()
+        unclear = set()
         for _ in range(4):
             fake.lamps.append(WiredLamp(2))
             fake.lamps[-1].temperature = 20
@@ -220,8 +226,57 @@ async def test_an_unreadable_answer_now_and_then_is_no_second_lamp(tmp_path):
             fake.lamps.pop()
             for _ in range(20):
                 await asyncio.sleep(0.03)
-                crowded.update(wired.about()["crowded"])
-        assert not crowded and online(wired) == [1, 2]
+                unclear.update(wired.about()["unclear"])
+        assert not unclear and online(wired) == [1, 2]
+
+
+@run_async
+async def test_silence_in_between_speaks_against_a_second_lamp(tmp_path):
+    """Two lamps with one address answer every time. A loose plug doesn't let everything through."""
+    async with on_the_cable(tmp_path, lamps=2) as (fake, wired):
+        plug, unclear = cycle(["broken", "silent"]), set()
+        fake.lamp(2).fault = lambda frame: next(plug) if frame[2:4] == b"\x01\x20" else ""
+        for _ in range(150):
+            await asyncio.sleep(0.02)
+            unclear.update(wired.about()["unclear"])
+        assert not unclear
+
+
+@run_async
+async def test_a_loose_plug_shows_in_the_share_of_lost_messages(tmp_path):
+    async with on_the_cable(tmp_path) as (fake, wired):
+        assert max(lost(wired).values()) < 10  # a slow computer may lose one, too
+        wired.summary()
+        plug = cycle(["", "", "broken", "", "silent"])
+        fake.lamp(2).fault = lambda frame: next(plug)
+        await soon(lambda: 35 <= lost(wired)[2] <= 45, 12)
+        assert max(lost(wired)[1], lost(wired)[3]) < 10 and online(wired) == [1, 2, 3]
+        said = wired.summary()
+        asked, unanswered = re.match(r"(\d+) messages on the cable, (\d+) without an answer: ", said).groups()
+        where = {(how, lamp): int(times) for times, how, lamp in re.findall(r"(\d+)x (unreadable|silent) at lamp (\d)", said)}
+        assert int(asked) > int(unanswered) == sum(where.values())
+        assert min(where["unreadable", "2"], where["silent", "2"]) >= 4 > sum(times for (_, lamp), times in where.items() if lamp != "2")
+
+        fake.lamp(2).powered, fake.lamp(2).fault = False, lambda frame: ""
+        await soon(lambda: online(wired) == [1, 3])
+        fake.lamp(2).powered = True  # somebody has put the plug in again
+        await soon(lambda: online(wired) == [1, 2, 3])
+        assert lost(wired)[2] < 10
+        wired.summary()
+        await asyncio.sleep(0.3)
+        await soon(lambda: re.fullmatch(r"\d+ messages on the cable, 0 without an answer", wired.summary() or ""))
+
+
+@run_async
+async def test_a_new_lamp_is_asked_again_soon_if_only_its_first_answer_arrives(tmp_path):
+    async with on_the_cable(tmp_path, lamps=2) as (fake, wired):
+        before, plug = len(fake.frames), iter(["", "silent"])
+        fake.lamps.append(WiredLamp(40))
+        fake.lamps[-1].fault = lambda frame: next(plug, "")
+        await soon(lambda: online(wired) == [1, 2, 40], 5)
+        asked = [frame[0] for frame in fake.frames[before:] if frame[2:4] == b"\x01\x00"]
+        first = asked.index(40)
+        assert 40 in asked[first + 1:first + 8] and len(set(asked[first + 1:first + 5])) > 1  # but others have their turn
 
 
 @run_async
@@ -230,7 +285,7 @@ async def test_a_second_lamp_joins_with_an_address_that_is_taken(tmp_path):
         show(wired, "level", 254)
         fake.lamps.append(WiredLamp(2))
         fake.lamps[-1].temperature = 20
-        await soon(lambda: wired.about()["crowded"] == [2])
+        await soon(lambda: wired.about()["unclear"] == [2])
 
 
 @run_async
@@ -263,12 +318,12 @@ async def test_noise_isnt_taken_for_lamps(tmp_path, caplog):
             lamp.unreadable = True
         await soon(lambda: wired.about()["noisy"] and online(wired) == [])
         await asyncio.sleep(1)
-        assert caplog.text.count("maybe two lamps") <= 3 and caplog.text.count("noise on the cable") == 1
+        assert caplog.text.count("or two lamps with this address") <= 3 and caplog.text.count("noise on the cable") == 1
         fake.stray = b""
         for lamp in fake.lamps:
             lamp.unreadable = False
         await soon(lambda: online(wired) == [1, 2, 3])
-        await soon(lambda: not wired.about()["crowded"], 8)
+        await soon(lambda: not wired.about()["unclear"], 8)
 
 
 @run_async
@@ -311,7 +366,7 @@ async def test_an_adapter_that_hears_itself_works_too(tmp_path):
         show(wired, "white", 254)
         await soon(lambda: all(lamp.rgbw[3] == FULL for lamp in fake.lamps))
         await asyncio.sleep(0.5)
-        assert online(wired) == [1, 2, 3] and wired.about()["crowded"] == []
+        assert online(wired) == [1, 2, 3] and wired.about()["unclear"] == []
 
 
 @run_async
@@ -320,7 +375,7 @@ async def test_an_adapter_that_hears_a_byte_too_many(tmp_path):
         fake.stray = b"\0"
         fake.plug_in()
         await soon(lambda: online(wired) == [1, 2, 3] and wired.searched, 8)
-        assert wired.about()["crowded"] == []
+        assert wired.about()["unclear"] == []
         fake.lamp(3).powered = False
         await soon(lambda: online(wired) == [1, 2])
 
@@ -358,6 +413,18 @@ async def test_a_fade_moves_in_small_steps_and_ends_exactly(tmp_path):
         await soon(lambda: all(lamp.rgbw == [0, 0, 0, 0] for lamp in fake.lamps))
         to_all = [frame for frame in fake.frames if frame[0] == 0]
         assert 10 <= len(to_all) <= 18 and all(len(frame) == 49 for frame in to_all)  # one message for ten lamps
+
+
+@run_async
+async def test_a_lamp_that_nobody_can_hear_shows_colours_too(tmp_path):
+    """It gets every message, only its answers don't arrive. Then it shows the same as the next lamp."""
+    async with on_the_cable(tmp_path, ready=False) as (fake, wired):
+        fake.lamp(2).unreadable = True
+        await soon(lambda: online(wired) == [1, 3] and wired.searched)
+        show(wired, "level", 254, 0.5)
+        show(wired, "level", 100, 0.5, address=1)
+        await soon(lambda: fake.lamp(3).rgbw[0] == FULL)
+        assert fake.lamp(2).rgbw[0] > 0.8 * FULL > fake.lamp(1).rgbw[0]
 
 
 @run_async

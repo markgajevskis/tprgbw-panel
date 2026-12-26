@@ -6,6 +6,7 @@ Only one side can talk at a time, so everything goes through `_step`, which send
 import asyncio
 import logging
 import re
+from collections import Counter, deque
 from collections.abc import Callable
 from contextlib import suppress
 from math import inf
@@ -33,8 +34,9 @@ RETRY_AFTER = 1.0         # seconds after a message without an answer
 LOST_AFTER = 3            # messages without an answer in a row
 FORGET_AFTER = 600.0      # seconds until a lost lamp no longer counts at all
 SEARCH_EVERY = 0.5        # seconds between two questions to addresses where no lamp is known
-CROWDED_AFTER = 3         # unreadable answers in a row to the same question: two lamps have this address
+UNCLEAR_AFTER = 3         # unreadable answers in a row to the same question: a loose plug, or two lamps with this address
 NOISY_FROM = 4            # so many addresses like that: it's noise, not lamps
+RECENT = 60               # messages to a lamp, about two minutes: how many of them get lost
 LOOK_EVERY = 2.0          # seconds between two looks for an adapter
 IDLE = 0.05               # seconds to rest when there is nothing to say
 SINGLE = 40               # a message to one lamp takes as long as so many bytes, with its answer and the pauses
@@ -48,6 +50,7 @@ class _WiredLamp:
         self.hold = True           # and keeps doing that. False = only until the lamp shows it
         self.confirmed: tuple[int, ...] | None = None  # the colour it has now, if that is certain
         self.missed = LOST_AFTER   # messages without an answer in a row
+        self.recent: deque[bool] = deque(maxlen=RECENT)  # whether they got lost
         self.heard = now
         self.due = now             # when to talk to it again
         self.rest_until = -inf     # after a message without an answer
@@ -61,6 +64,11 @@ class _WiredLamp:
     @property
     def online(self) -> bool:
         return self.missed < LOST_AFTER
+
+    @property
+    def lost(self) -> int:
+        """Percent of the last messages that got no answer. Only a lamp that was just found has fewer of them."""
+        return round(100 * sum(self.recent) / RECENT)
 
     def settled(self, now: float) -> bool:
         return self.confirmed == self.light.registers(now)
@@ -88,7 +96,8 @@ class Cable:
         self._round: list[int] = []            # addresses that are still to be asked in this round
         self._next_search = self._next_step = -inf
         self._news = asyncio.Event()
-        self._asked = self._unanswered = 0
+        self._asked = 0
+        self._losses: Counter[tuple[str, int]] = Counter()  # messages without an answer: how, and at which lamp
 
     async def run(self) -> None:
         """Look for the adapter and use it, forever."""
@@ -114,11 +123,11 @@ class Cable:
 
     def about(self) -> dict:
         """What the admin area shows."""
-        crowded = sorted(self._crowded())
+        unclear = sorted(self._unclear())
         return {"adapter": self._adapter, "searched": self.searched,
-                "crowded": crowded, "noisy": len(crowded) >= NOISY_FROM,
-                "lamps": [{"address": lamp.address, "online": lamp.online, "temperature": lamp.temperature,
-                           "volts": lamp.volts, "lowest": lamp.lowest, "firmware": lamp.firmware} for lamp in self._sorted()]}
+                "unclear": unclear, "noisy": len(unclear) >= NOISY_FROM,
+                "lamps": [{"address": lamp.address, "online": lamp.online, "temperature": lamp.temperature, "volts": lamp.volts,
+                           "lowest": lamp.lowest, "lost": lamp.lost, "firmware": lamp.firmware} for lamp in self._sorted()]}
 
     def show(self, command: Command, now: float) -> None:
         """Carry out a command of the planner."""
@@ -141,8 +150,11 @@ class Cable:
 
     def summary(self) -> str | None:
         """How the cable did since the last summary, for the log."""
-        asked, unanswered, self._asked, self._unanswered = self._asked, self._unanswered, 0, 0
-        return f"{asked} messages on the cable, {unanswered} without an answer" if asked else None
+        asked, losses, self._asked, self._losses = self._asked, self._losses, 0, Counter()
+        if not asked:
+            return None
+        where = ", ".join(f"{times}x {how} at lamp {address}" for (how, address), times in losses.most_common())
+        return f"{asked} messages on the cable, {losses.total()} without an answer" + (f": {where}" if where else "")
 
     # --- the adapter
 
@@ -197,11 +209,13 @@ class Cable:
         everyone = 9 + 4 * ours[-1].address  # bytes of one message for all of them
         # That message also sets the lamps that stand still or that nobody has found yet.
         if self.searched and all(lamp.ours for lamp in online) and everyone <= SINGLE * len(moving):
-            now, colours = self._clock(), [(0, 0, 0, 0)] * ours[-1].address
+            now, colours = self._clock(), {}
             for lamp in ours:
-                colours[lamp.address - 1] = tuple(round(part / 257) for part in lamp.light.registers(now))
+                colours[lamp.address] = tuple(round(part / 257) for part in lamp.light.registers(now))
                 lamp.confirmed = None  # these are only 8 bits
-            await port.tell(Request.colours(colours))
+            for address in range(ours[-1].address - 1, 0, -1):  # maybe a lamp hears us there, but its answers get lost
+                colours.setdefault(address, colours[address + 1])
+            await port.tell(Request.colours([colours[address] for address in sorted(colours)]))
         else:
             for lamp in moving:
                 await self._set(port, lamp)
@@ -276,8 +290,9 @@ class Cable:
         now = self._clock()
         self._asked += 1
         self._note(request, answer)
+        lamp.recent.append(answer.values is None)
         if answer.values is None:
-            self._unanswered += 1
+            self._losses["unreadable" if answer.garbled else "silent", lamp.address] += 1
             lamp.missed += 1
             lamp.due = lamp.rest_until = now + RETRY_AFTER
             lamp.timed = -inf  # maybe it is restarting
@@ -289,23 +304,23 @@ class Cable:
             lamp.missed, lamp.heard = 0, now
         return answer
 
-    def _crowded(self) -> set[int]:
-        """Addresses that two lamps seem to have."""
-        return {question[0] for question, times in self._unreadable.items() if times >= CROWDED_AFTER}
+    def _unclear(self) -> set[int]:
+        """Addresses where somebody answers, but nobody can read it."""
+        return {question[0] for question, times in self._unreadable.items() if times >= UNCLEAR_AFTER}
 
     def _note(self, request: Request, answer: Answer) -> None:
         """Two lamps with one address answer at the same time. That stays readable where both say the same, so an
-        answer to one question says nothing about the others."""
-        if answer.values is not None:
-            self._unreadable.pop(request.question, None)
+        answer to one question says nothing about the others. Silence in between speaks for one lamp with a loose plug."""
         if not answer.garbled:
+            self._unreadable.pop(request.question, None)
             return
-        address, known = request.frame[0], self._crowded()
+        address, known = request.frame[0], self._unclear()
         self._unreadable[request.question] = self._unreadable.get(request.question, 0) + 1
-        if address in known or address not in self._crowded():
+        if address in known or address not in self._unclear():
             return
         if len(known) + 1 < NOISY_FROM:
-            log.warning("answers from address %d on the cable are unreadable, maybe two lamps have it", address)
+            log.warning("answers from address %d on the cable are unreadable: a loose plug, or two lamps with this address",
+                        address)
         elif len(known) + 1 == NOISY_FROM:
             log.warning("there is noise on the cable, %d addresses give unreadable answers", NOISY_FROM)
 
@@ -332,7 +347,7 @@ class Cable:
         request = Request.read(address, *WHO)
         answer = await port.ask(request)
         self._note(request, answer)
-        if answer.garbled and address not in self._lamps and address not in self._crowded():
+        if answer.garbled and address not in self._lamps and address not in self._unclear():
             self._round.insert(0, address)  # look closer
         if answer.values is None and not answer.garbled:  # nobody is there
             self._unreadable = {q: times for q, times in self._unreadable.items() if q[0] != address}
@@ -340,8 +355,11 @@ class Cable:
             return
         lamp = self._lamps.get(address) or _WiredLamp(address, self._clock())
         lamp.take_time(*answer.values[3:5], self._clock())
+        lamp.recent.clear()
         await self._read_colour(port, lamp)
         if lamp.missed:  # it was the last answer for now
+            if address not in self._lamps:
+                self._round.insert(4, address)  # soon again, but others have their turn before
             return
         self._lamps[address] = lamp
         log.info("lamp %d on the cable answers", address)

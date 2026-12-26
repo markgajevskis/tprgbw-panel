@@ -222,7 +222,7 @@ nav button { width: 104px; padding: 0 }
 #cable-text { margin: 5px 0 8px }
 #cable-lamps { flex: 1; border-top: 1px solid var(--deep) }
 #cable-steps { padding-left: 30px } #cable-steps li { margin-bottom: 10px }
-.volts { width: 54px; text-align: right } .lowest { width: 88px; text-align: right } .version { width: 36px; text-align: right }
+.volts { width: 54px; text-align: right } .lowest, .lost { width: 88px; text-align: right } .lost { color: var(--orange) } .version { width: 36px; text-align: right }
 
 #tab-modes, #tab-manual { display: grid; grid-template-columns: 372px 1fr; gap: 20px }
 #tab-modes { grid-template-columns: 1fr 1fr }

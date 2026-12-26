@@ -1,6 +1,7 @@
 """The CABLE tab in a real browser."""
 
 import asyncio
+from itertools import cycle
 
 import pytest
 
@@ -37,6 +38,18 @@ async def test_with_lamps_on_the_cable(tmp_path, chromium):
         await tab.until("/^Lamp 2 OFFLINE$/.test("
                         "document.querySelector('#cable-lamps > :nth-child(2)').innerText.replace(/\\s+/g, ' ').trim())")
         assert await tab.text("#cable-title") == "ON THE CABLE 2 / 3"
+        assert await tab.eval(MISFITS) == []
+
+
+@run_async
+async def test_a_loose_plug_shows_on_its_lamp(tmp_path, chromium):
+    async with both_ways(tmp_path) as (fake, cable, home), chromium.tab(home.url) as tab:
+        plug = cycle(["", "", "broken", ""])
+        cable.lamp(2).fault = lambda frame: next(plug)
+        await open_admin(home, tab, "cable")
+        row = "document.querySelector('#cable-lamps > :nth-child(%d)').innerText.replace(/\\s+/g, ' ').trim()"
+        await tab.until(f"/^Lamp 2 32 °C 11.9 V [12]\\d % lost v11$/.test({row % 2})", 8)
+        await tab.until(f"{row % 3} == 'Lamp 3 32 °C 11.9 V min 11.9 V v11'")
         assert await tab.eval(MISFITS) == []
 
 
@@ -134,7 +147,8 @@ async def test_two_lamps_with_the_same_address(tmp_path, chromium):
         twin.temperature = 40.25
         cable.lamps.append(twin)
         await open_admin(home, tab, "cable")
-        await tab.until("document.querySelector('#cable-text').innerText.includes('Two lamps seem to have address 2')")
+        await tab.until("document.querySelector('#cable-text.missing')?.innerText == "
+                        "\"Can't read the answers from address 2. Check its plug, then look for a second lamp with this address.\"")
         assert await tab.eval(MISFITS) == []
 
 

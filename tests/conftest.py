@@ -11,9 +11,9 @@ from panel import cable, port, way
 def quick_cable(monkeypatch):
     """The cable behaves the same, but without long waits."""
     monkeypatch.setattr(port, "PATIENCE", 0.012)
-    for name, seconds in {"CHECK_EVERY": 0.2, "RETRY_AFTER": 0.05, "MEASURE_EVERY": 0.5, "TIME_EVERY": 0.6, "SEARCH_EVERY": 0.02,
-                          "LOOK_EVERY": 0.05}.items():
-        monkeypatch.setattr(cable, name, seconds)
+    for name, value in {"CHECK_EVERY": 0.2, "RETRY_AFTER": 0.05, "MEASURE_EVERY": 0.5, "TIME_EVERY": 0.6, "SEARCH_EVERY": 0.02,
+                          "LOOK_EVERY": 0.05, "RECENT": 25}.items():
+        monkeypatch.setattr(cable, name, value)
 
 
 @pytest.fixture

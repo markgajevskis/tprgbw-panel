@@ -27,6 +27,7 @@ class WiredLamp:
         self.identity = 0x5450
         self.measures = True      # older boards don't know these registers
         self.unreadable = False   # its answers arrive broken
+        self.fault = lambda frame: ""  # what happens to the answer to a message: "broken", "silent" or nothing
         self.started = time.monotonic()
         self.singles = 0          # colours it got in a message of its own
 
@@ -61,6 +62,14 @@ def respond(lamp: WiredLamp, frame: bytes) -> bytes:
     else:
         return _sealed(bytes((address, function | 0x80, 2))) if address else b""
     return _sealed(frame[:6]) if address else b""
+
+
+def _arriving(lamp: WiredLamp, frame: bytes) -> bytes:
+    """What is left of a lamp's answer at the other end of the cable."""
+    if not (answer := respond(lamp, frame)):
+        return b""
+    fault = "broken" if lamp.unreadable else lamp.fault(frame)
+    return {"broken": answer[:-1] + bytes((answer[-1] ^ 1,)), "silent": b""}.get(fault, answer)
 
 
 class FakeCable:
@@ -114,9 +123,7 @@ class FakeCable:
         while len(received) >= 8 and len(received) >= (length := 9 + received[6] if received[1] == 16 else 8):
             frame, received = received[:length], received[length:]
             self.frames.append(frame)
-            answers = [answer for lamp in self.lamps if lamp.powered and (answer := respond(lamp, frame))]
-            if any(lamp.unreadable for lamp in self.lamps if lamp.address == frame[0]):
-                answers = [answer[:-1] + bytes((answer[-1] ^ 1,)) for answer in answers]
+            answers = [answer for lamp in self.lamps if lamp.powered and (answer := _arriving(lamp, frame))]
             if len(answers) > 1:  # they talk at the same time
                 answers = [bytes(a & b for a, b in zip(*answers[:2]))]
             for answer in (self.stray, *answers):

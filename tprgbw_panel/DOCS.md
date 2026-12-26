@@ -54,7 +54,7 @@ decide whether visitors can hold a mode to adjust it, and whether a cat calms do
 ## RS485 cable
 
 With a cable, the lamps also follow when the radio is too noisy, or when Home Assistant or the Zigbee stick
-has a problem. So far, only one real lamp has run on a cable. Try two before you wire up all of them.
+has a problem. So far, six real lamps have run on one cable. Try two before you wire up all of them.
 
 1. Give every lamp [its own address](https://markgajevskis.github.io/tprgbw-firmware/rs485.html) from 1 to 61.
    Take the number in its name, so 6 for Lamp 6. The panel then knows which lamp it is.
@@ -70,7 +70,8 @@ some lamps have a cable. With **Cable**, the others stand still.
 |---|---|
 | No RS485 adapter found | Another USB port or cable, or the option *RS485 adapter* |
 | No lamp answers | Swap A and B, check the ground wire and the addresses |
-| Two lamps seem to have one address | Give one of them another address |
+| Can't read the answers from address N | Push that lamp's plug in again. If that doesn't help, unplug the lamp: if it still shows up, another lamp has the same address |
+| N % lost | Check that lamp's plug and cable. Only the last lamp should carry R32 to R34 |
 | Only noise on the cable | Check A, B and the ground wire, then try another adapter |
 
 ## A lamp goes dark
